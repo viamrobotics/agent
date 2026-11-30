@@ -74,6 +74,11 @@ type Manager struct {
 
 	cfgMu sync.RWMutex
 	cfg   utils.AgentConfig
+	// agentConfigRevision is the latest DeviceAgentConfigResponse.Revision; forcedAgentConfigRevision
+	// is .ForcedRevision. When both are non-empty and equal, the next restart decision bypasses the
+	// maintenance window (restartAllowed returns true without consulting viam-server). Guarded by cfgMu.
+	agentConfigRevision       string
+	forcedAgentConfigRevision string
 
 	// also guarded by cfgMu
 	viamAgentNeedsRestart  bool
@@ -320,7 +325,7 @@ func (m *Manager) SubsystemUpdates(ctx context.Context) {
 			// If ctx is canceled (e.g. on macOS, launchd bootout cancels ctx before we
 			// reach this block), we know the agent is shutting down — skip RestartAllowed
 			// and stop viam-server unconditionally. Otherwise, defer to RestartAllowed.
-			if ctx.Err() != nil || m.viamServer.RestartAllowed(ctx) {
+			if ctx.Err() != nil || m.restartAllowed(ctx) {
 				stopCtx, cancel := context.WithTimeout(context.Background(), stopAllTimeout)
 				defer cancel()
 				if ctx.Err() != nil {
@@ -900,8 +905,26 @@ func (m *Manager) GetConfig(ctx context.Context) (time.Duration, error) {
 	m.cfgMu.Lock()
 	defer m.cfgMu.Unlock()
 	m.cfg = cfg
+	m.agentConfigRevision = resp.GetRevision()
+	m.forcedAgentConfigRevision = resp.GetForcedRevision()
 
 	return resp.GetCheckInterval().AsDuration(), nil
+}
+
+// restartAllowed is the maintenance-window gate for every agent-driven restart or OS reboot. It
+// bypasses the sensor check when the currently loaded DeviceAgentConfigResponse was force-saved
+// (ForcedRevision non-empty and matching Revision); otherwise it defers to the viam-server probe.
+// The force-save bypass naturally self-expires: the next non-forced DeviceAgentConfig fetch brings
+// a new revision with ForcedRevision cleared, so the probe runs again.
+func (m *Manager) restartAllowed(ctx context.Context) bool {
+	m.cfgMu.RLock()
+	forced := m.forcedAgentConfigRevision != "" && m.forcedAgentConfigRevision == m.agentConfigRevision
+	m.cfgMu.RUnlock()
+	if forced {
+		m.logger.Info("bypassing maintenance window: agent config was force-saved")
+		return true
+	}
+	return m.viamServer.RestartAllowed(ctx)
 }
 
 // fixWindowsPaths adds the .exe extension if missing.
@@ -1010,7 +1033,7 @@ func (m *Manager) CheckIfOSNeedsReboot(ctx context.Context) {
 		return
 	}
 
-	if !m.viamServer.RestartAllowed(ctx) {
+	if !m.restartAllowed(ctx) {
 		m.logger.Info("OS reboot pending, waiting for maintenance window to open")
 		return
 	}
