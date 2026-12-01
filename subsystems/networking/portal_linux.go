@@ -92,15 +92,20 @@ func parseTemplateDir(dir string, requireRootOwned bool) (*template.Template, er
 // resolvePortalTemplates picks the templates used to render the portal, in order of preference:
 // the configured portal_templates_dir, the development override (only when running locally), then
 // the built-in templates. Unusable custom templates are logged and skipped so the portal always
-// has a working page.
-func (n *Subsystem) resolvePortalTemplates() *template.Template {
+// has a working page. With quiet, the choice is logged at debug level only.
+func (n *Subsystem) resolvePortalTemplates(quiet bool) *template.Template {
+	infow, warnw := n.logger.Infow, n.logger.Warnw
+	if quiet {
+		infow, warnw = n.logger.Debugw, n.logger.Debugw
+	}
+
 	if dir := n.Config().PortalTemplatesDir; dir != "" {
 		t, err := loadCustomTemplates(dir)
 		if err == nil {
-			n.logger.Infow("using custom portal templates", "dir", dir, "template_api_version", portalTemplateAPIVersion)
+			infow("using custom portal templates", "dir", dir, "template_api_version", portalTemplateAPIVersion)
 			return t
 		}
-		n.logger.Warnw("custom portal templates are unusable, falling back to default templates", "dir", dir, "err", err.Error())
+		warnw("custom portal templates are unusable, falling back to default templates", "dir", dir, "err", err.Error())
 	}
 
 	if utils.IsRunningLocally {
@@ -109,7 +114,7 @@ func (n *Subsystem) resolvePortalTemplates() *template.Template {
 		dir := filepath.Join(utils.ViamDirs.Tmp, "templates")
 		t, err := parseTemplateDir(dir, false)
 		if err == nil {
-			n.logger.Warnw("running locally, using development portal templates", "dir", dir)
+			warnw("running locally, using development portal templates", "dir", dir)
 			return t
 		}
 		n.logger.Debugw("running locally, development portal templates are unusable", "dir", dir, "err", err.Error())
@@ -123,7 +128,8 @@ func (n *Subsystem) resolvePortalTemplates() *template.Template {
 func (n *Subsystem) currentPortalTemplates() *template.Template {
 	if utils.IsRunningLocally {
 		// Re-resolved per request so template edits during development show up on page refresh.
-		return n.resolvePortalTemplates()
+		// Quiet for developers and uses debug level.
+		return n.resolvePortalTemplates(true)
 	}
 	n.dataMu.RLock()
 	defer n.dataMu.RUnlock()
@@ -170,20 +176,6 @@ func (n *Subsystem) startPortal(bindAddr string) error {
 }
 
 func (n *Subsystem) startWeb(bindAddr string, bindPort int) error {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", n.portalIndex)
-	mux.HandleFunc("/save", n.portalSave)
-
-	srv := &http.Server{
-		Handler:     mux,
-		ReadTimeout: time.Second * 10,
-	}
-	// Resolved outside dataMu: resolving reads the config, which takes dataMu itself.
-	portalTemplates := n.resolvePortalTemplates()
-	n.dataMu.Lock()
-	n.webServer = srv
-	n.portalTemplates = portalTemplates
-	n.dataMu.Unlock()
 	bind := net.JoinHostPort(bindAddr, strconv.Itoa(bindPort))
 	//nolint: noctx
 	lis, err := net.Listen("tcp", bind)
@@ -195,6 +187,26 @@ func (n *Subsystem) startWeb(bindAddr string, bindPort int) error {
 		}
 		return errw.Wrapf(err, "listening on: %s", bind)
 	}
+	n.serveWeb(lis)
+	return nil
+}
+
+// serveWeb serves the web portal on lis until the server is closed by stopPortal.
+func (n *Subsystem) serveWeb(lis net.Listener) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", n.portalIndex)
+	mux.HandleFunc("/save", n.portalSave)
+
+	srv := &http.Server{
+		Handler:     mux,
+		ReadTimeout: time.Second * 10,
+	}
+	// Resolved outside dataMu: resolving reads the config, which takes dataMu itself.
+	portalTemplates := n.resolvePortalTemplates(false)
+	n.dataMu.Lock()
+	n.webServer = srv
+	n.portalTemplates = portalTemplates
+	n.dataMu.Unlock()
 
 	n.portalData.workers.Add(1)
 	go func() {
@@ -211,7 +223,6 @@ func (n *Subsystem) startWeb(bindAddr string, bindPort int) error {
 			n.logger.Warn(err)
 		}
 	}()
-	return nil
 }
 
 func (n *Subsystem) stopPortal() error {

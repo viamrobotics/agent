@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -21,11 +20,17 @@ import (
 	"go.viam.com/test"
 )
 
-func TestWebPortalJsonParse(t *testing.T) {
-	bindAddr := "localhost"
-	bindPort := 8081
-	httpSaveURL := fmt.Sprintf("http://%s/save", net.JoinHostPort(bindAddr, strconv.Itoa(bindPort)))
+// serveTestPortal serves n's web portal on a free localhost port and returns its base URL.
+func serveTestPortal(t *testing.T, n *Subsystem) string {
+	t.Helper()
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "localhost:0")
+	test.That(t, err, test.ShouldBeNil)
+	n.serveWeb(lis)
+	t.Cleanup(func() { test.That(t, n.webServer.Close(), test.ShouldBeNil) })
+	return "http://" + lis.Addr().String()
+}
 
+func TestWebPortalJsonParse(t *testing.T) {
 	inputChan := make(chan userInput, 1)
 	logger := logging.NewTestLogger(t)
 	n := Subsystem{
@@ -36,12 +41,7 @@ func TestWebPortalJsonParse(t *testing.T) {
 		banner:     &banner{},
 		errors:     &errorList{},
 	}
-	err := n.startWeb(bindAddr, bindPort)
-	defer func() {
-		err = n.webServer.Close()
-		test.That(t, err, test.ShouldBeNil)
-	}()
-	test.That(t, err, test.ShouldBeNil)
+	httpSaveURL := serveTestPortal(t, &n) + "/save"
 
 	// Test json missing cloud section
 	client := &http.Client{}
@@ -186,7 +186,7 @@ func TestResolvePortalTemplates(t *testing.T) {
 				dir := tc.setup(t)
 				n := &Subsystem{logger: logger, cfg: utils.NetworkConfiguration{PortalTemplatesDir: dir}}
 
-				test.That(t, n.resolvePortalTemplates(), test.ShouldEqual, builtinTemplates)
+				test.That(t, n.resolvePortalTemplates(false), test.ShouldEqual, builtinTemplates)
 				warnings := logs.FilterMessageSnippet("custom portal templates are unusable").All()
 				test.That(t, len(warnings), test.ShouldEqual, 1)
 				test.That(t, warnings[0].ContextMap()["dir"], test.ShouldEqual, dir)
@@ -197,7 +197,7 @@ func TestResolvePortalTemplates(t *testing.T) {
 	t.Run("unset uses built-in templates", func(t *testing.T) {
 		mockRunningLocally(t, false)
 		n := &Subsystem{logger: logging.NewTestLogger(t)}
-		test.That(t, n.resolvePortalTemplates(), test.ShouldEqual, builtinTemplates)
+		test.That(t, n.resolvePortalTemplates(false), test.ShouldEqual, builtinTemplates)
 		test.That(t, executePortal(t, builtinTemplates), test.ShouldContainSubstring, "acme")
 	})
 
@@ -206,7 +206,7 @@ func TestResolvePortalTemplates(t *testing.T) {
 		dir := t.TempDir()
 		writeTemplateFiles(t, dir, withManifest(validCustom))
 		n := &Subsystem{logger: logging.NewTestLogger(t), cfg: utils.NetworkConfiguration{PortalTemplatesDir: dir}}
-		test.That(t, executePortal(t, n.resolvePortalTemplates()), test.ShouldEqual, "<html>custom acme</html>")
+		test.That(t, executePortal(t, n.resolvePortalTemplates(false)), test.ShouldEqual, "<html>custom acme</html>")
 	})
 
 	t.Run("dev override is ignored when not running locally", func(t *testing.T) {
@@ -214,7 +214,7 @@ func TestResolvePortalTemplates(t *testing.T) {
 		utils.MockViamDirs(t)
 		writeTemplateFiles(t, filepath.Join(utils.ViamDirs.Tmp, "templates"), validDev)
 		n := &Subsystem{logger: logging.NewTestLogger(t)}
-		test.That(t, n.resolvePortalTemplates(), test.ShouldEqual, builtinTemplates)
+		test.That(t, n.resolvePortalTemplates(false), test.ShouldEqual, builtinTemplates)
 	})
 
 	t.Run("running locally", func(t *testing.T) {
@@ -224,20 +224,20 @@ func TestResolvePortalTemplates(t *testing.T) {
 
 		t.Run("dev override is used", func(t *testing.T) {
 			n := &Subsystem{logger: logging.NewTestLogger(t)}
-			test.That(t, executePortal(t, n.resolvePortalTemplates()), test.ShouldEqual, "dev acme")
+			test.That(t, executePortal(t, n.resolvePortalTemplates(false)), test.ShouldEqual, "dev acme")
 		})
 		t.Run("custom dir takes precedence over dev override", func(t *testing.T) {
 			dir := t.TempDir()
 			writeTemplateFiles(t, dir, withManifest(validCustom))
 			n := &Subsystem{logger: logging.NewTestLogger(t), cfg: utils.NetworkConfiguration{PortalTemplatesDir: dir}}
-			test.That(t, executePortal(t, n.resolvePortalTemplates()), test.ShouldEqual, "<html>custom acme</html>")
+			test.That(t, executePortal(t, n.resolvePortalTemplates(false)), test.ShouldEqual, "<html>custom acme</html>")
 		})
 		t.Run("unusable custom dir falls back to dev override", func(t *testing.T) {
 			n := &Subsystem{
 				logger: logging.NewTestLogger(t),
 				cfg:    utils.NetworkConfiguration{PortalTemplatesDir: filepath.Join(t.TempDir(), "nope")},
 			}
-			test.That(t, executePortal(t, n.resolvePortalTemplates()), test.ShouldEqual, "dev acme")
+			test.That(t, executePortal(t, n.resolvePortalTemplates(false)), test.ShouldEqual, "dev acme")
 		})
 	})
 }
@@ -252,7 +252,7 @@ func TestCurrentPortalTemplates(t *testing.T) {
 
 		test.That(t, n.currentPortalTemplates(), test.ShouldEqual, builtinTemplates)
 
-		n.portalTemplates = n.resolvePortalTemplates()
+		n.portalTemplates = n.resolvePortalTemplates(false)
 		writeTemplateFiles(t, dir, map[string]string{"base.html": "v2 {{.Manufacturer}}"})
 		test.That(t, executePortal(t, n.currentPortalTemplates()), test.ShouldEqual, "v1 acme")
 	})
@@ -264,9 +264,27 @@ func TestCurrentPortalTemplates(t *testing.T) {
 		writeTemplateFiles(t, dir, withManifest(map[string]string{"base.html": "v1 {{.Manufacturer}}"}))
 		n := &Subsystem{logger: logging.NewTestLogger(t), cfg: utils.NetworkConfiguration{PortalTemplatesDir: dir}}
 
-		n.portalTemplates = n.resolvePortalTemplates()
+		n.portalTemplates = n.resolvePortalTemplates(false)
 		writeTemplateFiles(t, dir, map[string]string{"base.html": "v2 {{.Manufacturer}}"})
 		test.That(t, executePortal(t, n.currentPortalTemplates()), test.ShouldEqual, "v2 acme")
+	})
+
+	t.Run("running locally, per-request resolution logs at debug level only", func(t *testing.T) {
+		mockRunningLocally(t, true)
+		utils.MockViamDirs(t)
+		dir := t.TempDir()
+		writeTemplateFiles(t, dir, withManifest(map[string]string{"base.html": "v1"}))
+		logger, logs := logging.NewObservedTestLogger(t)
+		n := &Subsystem{logger: logger, cfg: utils.NetworkConfiguration{PortalTemplatesDir: dir}}
+
+		n.currentPortalTemplates()
+		test.That(t, os.Remove(filepath.Join(dir, "base.html")), test.ShouldBeNil)
+		test.That(t, n.currentPortalTemplates(), test.ShouldEqual, builtinTemplates)
+
+		debug := logs.FilterLevelExact(zapcore.DebugLevel)
+		test.That(t, debug.FilterMessageSnippet("using custom portal templates").Len(), test.ShouldEqual, 1)
+		test.That(t, debug.FilterMessageSnippet("custom portal templates are unusable").Len(), test.ShouldEqual, 1)
+		test.That(t, logs.Len(), test.ShouldEqual, debug.Len())
 	})
 }
 
@@ -286,10 +304,9 @@ func TestWebPortalServesCustomTemplates(t *testing.T) {
 		banner:     &banner{},
 		errors:     &errorList{},
 	}
-	test.That(t, n.startWeb("localhost", 8082), test.ShouldBeNil)
-	defer func() { test.That(t, n.webServer.Close(), test.ShouldBeNil) }()
+	baseURL := serveTestPortal(t, &n)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8082/", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/", nil)
 	test.That(t, err, test.ShouldBeNil)
 	resp, err := http.DefaultClient.Do(req)
 	test.That(t, err, test.ShouldBeNil)
@@ -375,10 +392,9 @@ func TestWebPortalFallsBackWhenCustomTemplatesFailToRender(t *testing.T) {
 		banner:     &banner{},
 		errors:     &errorList{},
 	}
-	test.That(t, n.startWeb("localhost", 8083), test.ShouldBeNil)
-	defer func() { test.That(t, n.webServer.Close(), test.ShouldBeNil) }()
+	baseURL := serveTestPortal(t, &n)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8083/", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/", nil)
 	test.That(t, err, test.ShouldBeNil)
 	resp, err := http.DefaultClient.Do(req)
 	test.That(t, err, test.ShouldBeNil)
@@ -405,7 +421,7 @@ func TestRootOwnedTemplates(t *testing.T) {
 		t.Helper()
 		logger, logs := logging.NewObservedTestLogger(t)
 		n := &Subsystem{logger: logger, cfg: utils.NetworkConfiguration{PortalTemplatesDir: dir}}
-		tmpl := n.resolvePortalTemplates()
+		tmpl := n.resolvePortalTemplates(false)
 		warnings := logs.FilterMessageSnippet("custom portal templates are unusable").All()
 		if len(warnings) == 0 {
 			return tmpl, ""
@@ -531,7 +547,7 @@ func TestRootOwnedTemplates(t *testing.T) {
 		test.That(t, os.Chmod(filepath.Join(devDir, "base.html"), 0o666), test.ShouldBeNil)
 
 		n := &Subsystem{logger: logging.NewTestLogger(t)}
-		test.That(t, executePortal(t, n.resolvePortalTemplates()), test.ShouldEqual, "dev acme")
+		test.That(t, executePortal(t, n.resolvePortalTemplates(false)), test.ShouldEqual, "dev acme")
 	})
 }
 
@@ -541,7 +557,7 @@ func TestTemplateManifest(t *testing.T) {
 		t.Helper()
 		logger, logs := logging.NewObservedTestLogger(t)
 		n := &Subsystem{logger: logger, cfg: utils.NetworkConfiguration{PortalTemplatesDir: dir}}
-		tmpl := n.resolvePortalTemplates()
+		tmpl := n.resolvePortalTemplates(false)
 		warnings := logs.FilterMessageSnippet("custom portal templates are unusable").All()
 		if len(warnings) == 0 {
 			return tmpl, ""
@@ -630,7 +646,7 @@ func TestTemplateManifest(t *testing.T) {
 		utils.MockViamDirs(t)
 		writeTemplateFiles(t, filepath.Join(utils.ViamDirs.Tmp, "templates"), map[string]string{"base.html": "dev {{.Manufacturer}}"})
 		n := &Subsystem{logger: logging.NewTestLogger(t)}
-		test.That(t, executePortal(t, n.resolvePortalTemplates()), test.ShouldEqual, "dev acme")
+		test.That(t, executePortal(t, n.resolvePortalTemplates(false)), test.ShouldEqual, "dev acme")
 	})
 }
 
