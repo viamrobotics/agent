@@ -6,6 +6,9 @@ templates. This document is the contract between those templates and the agent.
 
 **Current template contract version: 1**
 
+A complete example to start from is in
+[`examples/custom_portal_template`](../../../examples/custom_portal_template).
+
 ## Configuration
 
 Point `network_configuration.portal_templates_dir` at an absolute path, normally in

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{.Manufacturer}} Setup</title>
+  {{template "styles"}}
+</head>
+<body>
+  <header>
+    <div class="brand">{{.Manufacturer}}</div>
+    <div class="tagline">Device Setup</div>
+  </header>
+
+  <main>
+    {{/* .Banner and .Errors are cleared after every render; if they aren't shown, they are lost. */}}
+    {{if .Banner}}
+    <div class="banner">
+      <span class="close" onclick="this.parentElement.remove()">&times;</span>
+      {{.Banner}}
+    </div>
+    {{end}}
+
+    {{range .Errors}}
+    <div class="error">
+      <span class="close" onclick="this.parentElement.remove()">&times;</span>
+      <b>Error</b> {{.}}
+    </div>
+    {{end}}
+
+    {{if and .IsOnline .IsConfigured}}
+    <div class="card done">
+      <div class="check">&#10003;</div>
+      <p>Your {{.Model}} is online and configured. You can disconnect from this network.</p>
+    </div>
+    {{else}}
+
+    <h1>Connect your {{.Model}}</h1>
+
+    <div class="card">
+      <h2>Device</h2>
+      <dl class="info">
+        <dt>Manufacturer</dt><dd>{{.Manufacturer}}</dd>
+        <dt>Model</dt><dd>{{.Model}}</dd>
+        {{if .FragmentID}}<dt>Fragment</dt><dd>{{.FragmentID}}</dd>{{end}}
+        {{if .LastNetwork.SSID}}<dt>Last network</dt><dd>{{.LastNetwork.SSID}}{{if .LastNetwork.LastError}} ({{.LastNetwork.LastError}}){{end}}</dd>{{end}}
+      </dl>
+    </div>
+
+    {{if and (not .IsOnline) (eq (len .VisibleSSIDs) 0)}}
+    <div class="notice">
+      <span class="close" onclick="this.parentElement.remove()">&times;</span>
+      No Wi-Fi networks were found automatically. Refresh, or type your network name below.
+    </div>
+    {{end}}
+
+    {{/* Contract: POST to /save with form fields "ssid", "password", and "viamconfig". */}}
+    <form method="post" action="/save">
+      {{if not .IsOnline}}
+      <label for="network">Wi-Fi network</label>
+      {{if eq (len .VisibleSSIDs) 0}}
+      <input type="text" name="ssid" id="network" placeholder="Network name (SSID)" required autocorrect="off" autocapitalize="off">
+      {{else}}
+      <select name="ssid" id="network" required>
+        <option value="">Choose a network</option>
+        {{range .VisibleSSIDs}}
+        <option value="{{.SSID}}">{{.SSID}} &middot; {{.Signal}}%{{if ne .Security "-"}} &middot; {{.Security}}{{end}}</option>
+        {{end}}
+      </select>
+      {{end}}
+
+      <label for="password">Password</label>
+      <input type="password" name="password" id="password" placeholder="Wi-Fi password" autocorrect="off" autocapitalize="off">
+      <div class="show-password">
+        <input type="checkbox" id="show-password" onclick="document.getElementById('password').type = this.checked ? 'text' : 'password'">
+        <span>Show password</span>
+      </div>
+      {{end}}
+
+      {{if not .IsConfigured}}
+      <label for="viamconfig">Device config</label>
+      <textarea name="viamconfig" id="viamconfig" required placeholder="Paste your machine's viam.json here" autocorrect="off" autocapitalize="off"></textarea>
+      {{end}}
+
+      <button class="btn btn-primary" type="submit">Connect</button>
+    </form>
+
+    {{if not .IsOnline}}
+    <button class="btn btn-secondary" onclick="location.reload()">Refresh networks</button>
+    {{end}}
+    {{end}}
+
+    <footer>{{.Manufacturer}} &middot; {{.Model}}</footer>
+  </main>
+</body>
+</html>
