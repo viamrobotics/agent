@@ -1,0 +1,7 @@
+{
+  "network_configuration": {
+    "manufacturer": "Custom Template",
+    "model": "Custom Template Box",
+    "portal_templates_dir": "/etc/viam/portal"
+  }
+}
