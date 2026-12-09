@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/viamrobotics/agent/utils"
 	"go.viam.com/rdk/logging"
@@ -378,4 +379,14 @@ malformed-line-without-separator
 		"kernel.x86_64":       {DownloadSize: 2799652, InstalledSize: 48234496},
 		"openssl-libs.x86_64": {DownloadSize: 1468006, InstalledSize: 8178892},
 	})
+}
+
+func TestPkgCmdLogsWhileRunning(t *testing.T) {
+	orig := pkgCmdStillRunningInterval
+	pkgCmdStillRunningInterval = 50 * time.Millisecond
+	t.Cleanup(func() { pkgCmdStillRunningInterval = orig })
+
+	logger, logs := logging.NewObservedTestLogger(t)
+	test.That(t, pkgCmd(context.Background(), logger, "sleep", "0.3"), test.ShouldBeNil)
+	test.That(t, logs.FilterMessage("Package management command still running").Len(), test.ShouldBeGreaterThan, 0)
 }

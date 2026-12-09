@@ -96,7 +96,7 @@ func (a aptPackageManager) pendingUpgrades(ctx context.Context, securityOnly boo
 		if err != nil {
 			return nil, err
 		}
-		updates = restrictToNames(candidates, parseUnattendedUpgradeList(string(dryRun)))
+		updates = restrictToNames(candidates, parseUnattendedUpgradeList(dryRun))
 	}
 
 	a.fillPackageSizes(ctx, updates)
@@ -230,7 +230,7 @@ func (a aptPackageManager) runSecurityUpgrade(ctx context.Context) ([]pendingUpd
 		return nil, err
 	}
 
-	names := parseUnattendedUpgradeList(string(output))
+	names := parseUnattendedUpgradeList(output)
 	installed := make([]pendingUpdate, 0, len(names))
 	for _, name := range names {
 		installed = append(installed, pendingUpdate{Name: name})
@@ -240,20 +240,9 @@ func (a aptPackageManager) runSecurityUpgrade(ctx context.Context) ([]pendingUpd
 
 // unattendedUpgrade runs the unattended-upgrade binary, returning its combined
 // output. Pass --dry-run to list what would be installed without installing it.
-func (a aptPackageManager) unattendedUpgrade(ctx context.Context, extraArgs ...string) ([]byte, error) {
+func (a aptPackageManager) unattendedUpgrade(ctx context.Context, extraArgs ...string) (string, error) {
 	args := append([]string{"--verbose"}, extraArgs...)
-	//nolint: gosec
-	cmd := exec.CommandContext(ctx, "unattended-upgrade", args...)
-	cmd.Env = append(os.Environ(),
-		"DEBIAN_FRONTEND=noninteractive",
-		"APT_LISTCHANGES_FRONTEND=none",
-	)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return output, errw.Wrapf(err, "unattended-upgrade %v: %s", args, output)
-	}
-	a.logger.Debugw("unattended-upgrade succeeded", "args", args, "output", string(output))
-	return output, nil
+	return pkgCmdOutput(ctx, a.logger, "unattended-upgrade", args...)
 }
 
 // parseAptSimulateUpgrade extracts the packages to be installed from the output of

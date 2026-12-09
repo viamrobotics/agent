@@ -246,14 +246,42 @@ func pkgCmd(ctx context.Context, logger logging.Logger, name string, args ...str
 func pkgCmdOutput(ctx context.Context, logger logging.Logger, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	// ucf ignores dpkg's --force-confold, so keep existing config files explicitly.
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "UCF_FORCE_CONFFOLD=1")
+	// apt-listchanges would otherwise wait on a pager.
+	cmd.Env = append(os.Environ(),
+		"DEBIAN_FRONTEND=noninteractive",
+		"UCF_FORCE_CONFFOLD=1",
+		"APT_LISTCHANGES_FRONTEND=none",
+	)
 	logger.Debugw("Executing package management command", "cmd", cmd.String())
+	done := make(chan struct{})
+	go logWhileRunning(logger, cmd.String(), pkgCmdStillRunningInterval, done)
 	output, err := cmd.CombinedOutput()
+	close(done)
 	if err != nil {
 		return string(output), fmt.Errorf("%s %v: %w\n%s", name, args, err, output)
 	}
 	logger.Debugw("Package management command succeeded", "cmd", cmd.String(), "output", string(output))
 	return string(output), nil
+}
+
+// pkgCmdStillRunningInterval is a var so tests can shorten it.
+var pkgCmdStillRunningInterval = 5 * time.Minute
+
+// logWhileRunning periodically logs that cmd is still running until done is
+// closed, so a hung package command is visible rather than silent.
+func logWhileRunning(logger logging.Logger, cmd string, interval time.Duration, done <-chan struct{}) {
+	start := time.Now()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			logger.Warnw("Package management command still running", "cmd", cmd,
+				"elapsed", time.Since(start).Round(time.Second).String())
+		}
+	}
 }
 
 // fillDetailFromPending copies the fields only the pre-upgrade listing knows
