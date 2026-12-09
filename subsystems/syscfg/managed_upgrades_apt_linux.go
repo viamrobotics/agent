@@ -191,7 +191,7 @@ func (a aptPackageManager) runFullUpgrade(ctx context.Context) ([]pendingUpdate,
 func (a aptPackageManager) ensureUnattendedUpgrades(ctx context.Context) error {
 	if err := verifyUnattendedUpgrade(ctx); err != nil {
 		a.logger.Infow("Installing unattended-upgrades package", "reason", err)
-		if installErr := doInstall(ctx); installErr != nil {
+		if installErr := doInstall(ctx, a.logger); installErr != nil {
 			return errw.Wrap(installErr, "installing unattended-upgrades package")
 		}
 		// The package enables a systemd timer on first install. Disable it to be

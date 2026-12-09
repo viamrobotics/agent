@@ -12,6 +12,7 @@ import (
 
 	errw "github.com/pkg/errors"
 	"github.com/viamrobotics/agent/utils"
+	"go.viam.com/rdk/logging"
 )
 
 const (
@@ -85,7 +86,7 @@ func (s *Subsystem) EnforceUpgrades(ctx context.Context) error {
 
 	err = verifyUnattendedUpgrade(ctx)
 	if err != nil {
-		err = doInstall(ctx)
+		err = doInstall(ctx, s.logger)
 		if err != nil {
 			return err
 		}
@@ -165,20 +166,17 @@ func setTimer(ctx context.Context, enabled bool) error {
 	return nil
 }
 
-func doInstall(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "apt", "update")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return errw.Wrapf(err, "executing 'apt update' %s", output)
+// doInstall installs unattended-upgrades. The agent may already have written
+// 20auto-upgrades, which the package's postinst would otherwise prompt about.
+func doInstall(ctx context.Context, logger logging.Logger) error {
+	if err := pkgCmd(ctx, logger, "apt-get", "update"); err != nil {
+		return err
 	}
-
-	cmd = exec.CommandContext(ctx, "apt", "install", "-y", "unattended-upgrades")
-	output, err = cmd.CombinedOutput()
-	if err != nil {
-		return errw.Wrapf(err, "executing 'apt install -y unattended-upgrades' %s", output)
-	}
-
-	return nil
+	return pkgCmd(ctx, logger, "apt-get", "install", "-y",
+		"-o", "Dpkg::Options::=--force-confold",
+		"-o", "Dpkg::Options::=--force-confdef",
+		"unattended-upgrades",
+	)
 }
 
 // generates the "Origins-Pattern" section of 50unattended-upgrades file.

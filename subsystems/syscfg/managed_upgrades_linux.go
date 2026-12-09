@@ -232,8 +232,9 @@ func (s *Subsystem) runManagedUpgrade(ctx context.Context) error {
 	return nil
 }
 
-// pkgCmd runs a package manager command, setting DEBIAN_FRONTEND=noninteractive
-// to suppress interactive prompts on apt-based systems (ignored elsewhere).
+// pkgCmd runs a package manager command with apt/ucf prompts suppressed (the
+// env vars are ignored elsewhere). apt runs dpkg on a pty, so an unsuppressed
+// prompt blocks forever rather than reading EOF from stdin.
 func pkgCmd(ctx context.Context, logger logging.Logger, name string, args ...string) error {
 	_, err := pkgCmdOutput(ctx, logger, name, args...)
 	return err
@@ -244,7 +245,8 @@ func pkgCmd(ctx context.Context, logger logging.Logger, name string, args ...str
 // managed to do before dying.
 func pkgCmdOutput(ctx context.Context, logger logging.Logger, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	// ucf ignores dpkg's --force-confold, so keep existing config files explicitly.
+	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "UCF_FORCE_CONFFOLD=1")
 	logger.Debugw("Executing package management command", "cmd", cmd.String())
 	output, err := cmd.CombinedOutput()
 	if err != nil {
