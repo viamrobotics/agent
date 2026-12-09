@@ -64,9 +64,10 @@ type viamServerSubsystem interface {
 type Manager struct {
 	activeBackgroundWorkers sync.WaitGroup
 
-	connMu      sync.RWMutex
-	conn        rpc.ClientConn
-	cloudConfig *logging.CloudConfig
+	connMu        sync.RWMutex
+	conn          rpc.ClientConn
+	cloudConfig   *logging.CloudConfig
+	dialErrLogged bool
 
 	logger      logging.Logger
 	registry    *logging.Registry
@@ -539,7 +540,6 @@ func (m *Manager) CheckIfNeedsRestart(ctx context.Context) (time.Duration, bool)
 	defer cancelFunc()
 
 	if err := m.dial(timeoutCtx); err != nil {
-		m.logger.Warn(errw.Wrapf(err, "dialing to check if restart needed"))
 		return minimalNeedsRestartCheckInterval, false
 	}
 
@@ -817,7 +817,16 @@ func (m *Manager) dial(ctx context.Context) error {
 
 	conn, err := rpc.DialDirectGRPC(ctx, u.Host, m.logger.AsZap(), dialOpts...)
 	if err != nil {
+		if !errors.Is(err, context.Canceled) && !m.dialErrLogged {
+			m.logger.Warnw("Cannot establish connection to app, will keep retrying in the background",
+				"url", u.Host, "error", err)
+			m.dialErrLogged = true
+		}
 		return err
+	}
+	if m.dialErrLogged {
+		m.logger.Info("Regained connection to app")
+		m.dialErrLogged = false
 	}
 	m.conn = conn
 
@@ -850,7 +859,6 @@ func (m *Manager) GetConfig(ctx context.Context) (time.Duration, error) {
 	defer cancelFunc()
 
 	if err := m.dial(timeoutCtx); err != nil {
-		m.logger.Warn(errw.Wrapf(err, "dialing to fetch %s config", SubsystemName))
 		return minimalDeviceAgentConfigCheckInterval, err
 	}
 

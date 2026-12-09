@@ -102,6 +102,35 @@ func TestApplyLogDeduplication(t *testing.T) {
 	})
 }
 
+func TestDialLogsFailureOncePerOutage(t *testing.T) {
+	logger, logs := logging.NewObservedTestLogger(t)
+	m := &Manager{
+		logger: logger,
+		cloudConfig: &logging.CloudConfig{
+			// unroutable, so every dial fails.
+			AppAddress: "https://192.0.2.1:443",
+			ID:         "test-id",
+		},
+	}
+
+	dialOnce := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		test.That(t, m.dial(ctx), test.ShouldNotBeNil)
+	}
+
+	for range 3 {
+		dialOnce()
+	}
+	test.That(t, logs.FilterMessageSnippet("establish connection to app").Len(), test.ShouldEqual, 1)
+	test.That(t, m.dialErrLogged, test.ShouldBeTrue)
+
+	// A reconnect clears the flag, so the next outage logs again.
+	m.dialErrLogged = false
+	dialOnce()
+	test.That(t, logs.FilterMessageSnippet("establish connection to app").Len(), test.ShouldEqual, 2)
+}
+
 func TestLoadAppConfig(t *testing.T) {
 	// Helper to create a minimal manager for testing
 	createTestManager := func(t *testing.T) *Manager {
