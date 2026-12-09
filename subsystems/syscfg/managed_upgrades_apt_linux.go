@@ -12,7 +12,17 @@ import (
 	"go.viam.com/rdk/logging"
 )
 
-const rebootRequiredPath = "/var/run/reboot-required"
+const (
+	rebootRequiredPath = "/var/run/reboot-required"
+	// dpkgUpdatesDir holds dpkg's journal; apt reports "dpkg was interrupted"
+	// when it is non-empty.
+	dpkgUpdatesDir = "/var/lib/dpkg/updates"
+)
+
+func dpkgInterrupted(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) > 0
+}
 
 // aptInstLineRegex matches the "Inst <name> [<installed version>] (<candidate
 // version> <origins> [<arch>])" lines emitted by `apt-get --simulate upgrade`. The
@@ -52,6 +62,15 @@ func (a aptPackageManager) lockPaths() []string {
 
 // prepare implements [packageManager].
 func (a aptPackageManager) prepare(ctx context.Context, securityOnly bool) error {
+	// apt refuses to install anything until an interrupted dpkg run is finished,
+	// e.g. one killed by an agent restart.
+	if dpkgInterrupted(dpkgUpdatesDir) {
+		a.logger.Warn("Previous dpkg run was interrupted, running 'dpkg --configure -a'")
+		if err := pkgCmd(ctx, a.logger, "dpkg", "--configure", "-a", "--force-confold", "--force-confdef"); err != nil {
+			return err
+		}
+	}
+
 	// Refresh package lists.
 	if err := pkgCmd(ctx, a.logger, "apt-get", "update"); err != nil {
 		return err
@@ -96,7 +115,7 @@ func (a aptPackageManager) pendingUpgrades(ctx context.Context, securityOnly boo
 		if err != nil {
 			return nil, err
 		}
-		updates = restrictToNames(candidates, parseUnattendedUpgradeList(string(dryRun)))
+		updates = restrictToNames(candidates, parseUnattendedUpgradeList(dryRun))
 	}
 
 	a.fillPackageSizes(ctx, updates)
@@ -191,7 +210,7 @@ func (a aptPackageManager) runFullUpgrade(ctx context.Context) ([]pendingUpdate,
 func (a aptPackageManager) ensureUnattendedUpgrades(ctx context.Context) error {
 	if err := verifyUnattendedUpgrade(ctx); err != nil {
 		a.logger.Infow("Installing unattended-upgrades package", "reason", err)
-		if installErr := doInstall(ctx); installErr != nil {
+		if installErr := doInstall(ctx, a.logger); installErr != nil {
 			return errw.Wrap(installErr, "installing unattended-upgrades package")
 		}
 		// The package enables a systemd timer on first install. Disable it to be
@@ -230,7 +249,7 @@ func (a aptPackageManager) runSecurityUpgrade(ctx context.Context) ([]pendingUpd
 		return nil, err
 	}
 
-	names := parseUnattendedUpgradeList(string(output))
+	names := parseUnattendedUpgradeList(output)
 	installed := make([]pendingUpdate, 0, len(names))
 	for _, name := range names {
 		installed = append(installed, pendingUpdate{Name: name})
@@ -240,20 +259,9 @@ func (a aptPackageManager) runSecurityUpgrade(ctx context.Context) ([]pendingUpd
 
 // unattendedUpgrade runs the unattended-upgrade binary, returning its combined
 // output. Pass --dry-run to list what would be installed without installing it.
-func (a aptPackageManager) unattendedUpgrade(ctx context.Context, extraArgs ...string) ([]byte, error) {
+func (a aptPackageManager) unattendedUpgrade(ctx context.Context, extraArgs ...string) (string, error) {
 	args := append([]string{"--verbose"}, extraArgs...)
-	//nolint: gosec
-	cmd := exec.CommandContext(ctx, "unattended-upgrade", args...)
-	cmd.Env = append(os.Environ(),
-		"DEBIAN_FRONTEND=noninteractive",
-		"APT_LISTCHANGES_FRONTEND=none",
-	)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return output, errw.Wrapf(err, "unattended-upgrade %v: %s", args, output)
-	}
-	a.logger.Debugw("unattended-upgrade succeeded", "args", args, "output", string(output))
-	return output, nil
+	return pkgCmdOutput(ctx, a.logger, "unattended-upgrade", args...)
 }
 
 // parseAptSimulateUpgrade extracts the packages to be installed from the output of

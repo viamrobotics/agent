@@ -232,8 +232,9 @@ func (s *Subsystem) runManagedUpgrade(ctx context.Context) error {
 	return nil
 }
 
-// pkgCmd runs a package manager command, setting DEBIAN_FRONTEND=noninteractive
-// to suppress interactive prompts on apt-based systems (ignored elsewhere).
+// pkgCmd runs a package manager command with apt/ucf prompts suppressed (the
+// env vars are ignored elsewhere). apt runs dpkg on a pty, so an unsuppressed
+// prompt blocks forever rather than reading EOF from stdin.
 func pkgCmd(ctx context.Context, logger logging.Logger, name string, args ...string) error {
 	_, err := pkgCmdOutput(ctx, logger, name, args...)
 	return err
@@ -244,14 +245,43 @@ func pkgCmd(ctx context.Context, logger logging.Logger, name string, args ...str
 // managed to do before dying.
 func pkgCmdOutput(ctx context.Context, logger logging.Logger, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	// ucf ignores dpkg's --force-confold, so keep existing config files explicitly.
+	// apt-listchanges would otherwise wait on a pager.
+	cmd.Env = append(os.Environ(),
+		"DEBIAN_FRONTEND=noninteractive",
+		"UCF_FORCE_CONFFOLD=1",
+		"APT_LISTCHANGES_FRONTEND=none",
+	)
 	logger.Debugw("Executing package management command", "cmd", cmd.String())
+	done := make(chan struct{})
+	go logWhileRunning(logger, cmd.String(), pkgCmdStillRunningInterval, done)
 	output, err := cmd.CombinedOutput()
+	close(done)
 	if err != nil {
 		return string(output), fmt.Errorf("%s %v: %w\n%s", name, args, err, output)
 	}
 	logger.Debugw("Package management command succeeded", "cmd", cmd.String(), "output", string(output))
 	return string(output), nil
+}
+
+// pkgCmdStillRunningInterval is a var so tests can shorten it.
+var pkgCmdStillRunningInterval = 5 * time.Minute
+
+// logWhileRunning periodically logs that cmd is still running until done is
+// closed, so a hung package command is visible rather than silent.
+func logWhileRunning(logger logging.Logger, cmd string, interval time.Duration, done <-chan struct{}) {
+	start := time.Now()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			logger.Warnw("Package management command still running", "cmd", cmd,
+				"elapsed", time.Since(start).Round(time.Second).String())
+		}
+	}
 }
 
 // fillDetailFromPending copies the fields only the pre-upgrade listing knows
