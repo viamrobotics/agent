@@ -264,7 +264,7 @@ func TestJournaldEntryNameAndFields(t *testing.T) {
 	test.That(t, journaldEntry{SyslogIdentifier: "kernel"}.getFields(), test.ShouldBeNil)
 }
 
-func TestIsBluetoothTetheringMsg(t *testing.T) {
+func TestIsBluetoothHostDownMsg(t *testing.T) {
 	hostDown := "profiles/network/connection.c:connect_cb() connect to F4:21:CA:0C:85:91: Host is down (112)"
 	for _, tc := range []struct {
 		name     string
@@ -288,7 +288,7 @@ func TestIsBluetoothTetheringMsg(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			test.That(t, isBluetoothTetheringMsg(tc.entry), test.ShouldEqual, tc.expected)
+			test.That(t, isBluetoothHostDownMsg(tc.entry), test.ShouldEqual, tc.expected)
 		})
 	}
 }
