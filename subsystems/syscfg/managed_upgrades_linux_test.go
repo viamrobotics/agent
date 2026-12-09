@@ -390,3 +390,12 @@ func TestPkgCmdLogsWhileRunning(t *testing.T) {
 	test.That(t, pkgCmd(context.Background(), logger, "sleep", "0.3"), test.ShouldBeNil)
 	test.That(t, logs.FilterMessage("Package management command still running").Len(), test.ShouldBeGreaterThan, 0)
 }
+
+func TestDpkgInterrupted(t *testing.T) {
+	dir := t.TempDir()
+	test.That(t, dpkgInterrupted(dir), test.ShouldBeFalse)
+	test.That(t, dpkgInterrupted(filepath.Join(dir, "missing")), test.ShouldBeFalse)
+
+	test.That(t, os.WriteFile(filepath.Join(dir, "0001"), nil, 0o600), test.ShouldBeNil)
+	test.That(t, dpkgInterrupted(dir), test.ShouldBeTrue)
+}

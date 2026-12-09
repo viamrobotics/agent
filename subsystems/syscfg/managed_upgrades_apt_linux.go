@@ -12,7 +12,17 @@ import (
 	"go.viam.com/rdk/logging"
 )
 
-const rebootRequiredPath = "/var/run/reboot-required"
+const (
+	rebootRequiredPath = "/var/run/reboot-required"
+	// dpkgUpdatesDir holds dpkg's journal; apt reports "dpkg was interrupted"
+	// when it is non-empty.
+	dpkgUpdatesDir = "/var/lib/dpkg/updates"
+)
+
+func dpkgInterrupted(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) > 0
+}
 
 // aptInstLineRegex matches the "Inst <name> [<installed version>] (<candidate
 // version> <origins> [<arch>])" lines emitted by `apt-get --simulate upgrade`. The
@@ -52,6 +62,15 @@ func (a aptPackageManager) lockPaths() []string {
 
 // prepare implements [packageManager].
 func (a aptPackageManager) prepare(ctx context.Context, securityOnly bool) error {
+	// apt refuses to install anything until an interrupted dpkg run is finished,
+	// e.g. one killed by an agent restart.
+	if dpkgInterrupted(dpkgUpdatesDir) {
+		a.logger.Warn("Previous dpkg run was interrupted, running 'dpkg --configure -a'")
+		if err := pkgCmd(ctx, a.logger, "dpkg", "--configure", "-a", "--force-confold", "--force-confdef"); err != nil {
+			return err
+		}
+	}
+
 	// Refresh package lists.
 	if err := pkgCmd(ctx, a.logger, "apt-get", "update"); err != nil {
 		return err
