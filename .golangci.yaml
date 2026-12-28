@@ -86,6 +86,7 @@ linters:
     gomoddirectives:
       replace-allow-list:
         - github.com/hashicorp/go-getter
+        - github.com/pion/stun
     govet:
       disable:
         - fieldalignment
