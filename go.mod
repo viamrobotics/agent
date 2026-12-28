@@ -86,7 +86,6 @@ require (
 	github.com/montanaflynn/stats v0.7.1 // indirect
 	github.com/muhlemmer/gu v0.3.1 // indirect
 	github.com/pion/datachannel v1.6.3 // indirect
-	github.com/pion/dtls/v2 v2.2.12 // indirect
 	github.com/pion/interceptor v0.1.49 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/mdns v0.0.12 // indirect
@@ -112,8 +111,9 @@ require (
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/tinygo-org/cbgo v0.0.4 // indirect
 	github.com/tinygo-org/pio v0.3.0 // indirect
-	github.com/viamrobotics/ice/v2 v2.3.40 // indirect
-	github.com/viamrobotics/webrtc/v3 v3.99.17 // indirect
+	github.com/viamrobotics/dtls/v2 v2.2.13 // indirect
+	github.com/viamrobotics/ice/v2 v2.3.42 // indirect
+	github.com/viamrobotics/webrtc/v3 v3.99.18 // indirect
 	github.com/viamrobotics/zeroconf v1.1.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	github.com/xdg-go/pbkdf2 v1.0.0 // indirect
@@ -143,3 +143,5 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	nhooyr.io/websocket v1.8.9 // indirect
 )
+
+replace github.com/pion/stun => github.com/viamrobotics/stun v0.6.2-viam.2
